@@ -47,10 +47,10 @@ openssl req -x509 -newkey ed25519 -noenc -set_serial 3 $validity \
 	-keyout /tmp/ed25519.key -out /tmp/ed25519.pem
 cat /tmp/ed25519.pem /tmp/ed25519.key > etc/ssl/certs/ed25519.pem
 
-# ML-DSA, with the parameter set in the OID.
+# ML-DSA, with the parameter set in the OID, and its key in the default seed and expanded form.
 openssl req -x509 -newkey ML-DSA-65 -noenc -set_serial 6 $validity \
 	-subj "/CN=ml-dsa.trivy.test" \
-	-keyout /tmp/ml-dsa.key -out etc/ssl/certs/ml-dsa.pem
+	-keyout etc/ssl/private/ml-dsa-65.key -out etc/ssl/certs/ml-dsa-65.pem
 
 # A CA with pathlen:0 and the certificate it issued, in one file.
 openssl req -x509 -newkey rsa:2048 -sha256 -noenc -set_serial 4 $validity \
@@ -112,11 +112,11 @@ cat /tmp/weak.pem /tmp/weak.pub > etc/ssl/certs/weak.pem
 # The same weak certificate in another file.
 cp /tmp/weak.pem opt/app/weak.pem
 
-# DSA and ECDSA certificates signed with SHA-1.
+# DSA and ECDSA certificates signed with SHA-1, and the DSA private key.
 openssl genpkey -genparam -algorithm DSA -pkeyopt dsa_paramgen_bits:2048 -out /tmp/dsa.params
 openssl req -x509 -newkey dsa:/tmp/dsa.params -sha1 -noenc -set_serial 8 $validity \
 	-subj "/CN=dsa-sha1.trivy.test" \
-	-keyout /tmp/dsa-sha1.key -out etc/ssl/certs/dsa-sha1.pem
+	-keyout etc/ssl/private/dsa-sha1.key -out etc/ssl/certs/dsa-sha1.pem
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha1 -noenc -set_serial 9 $validity \
 	-subj "/CN=ecdsa-sha1.trivy.test" \
 	-keyout /tmp/ecdsa-sha1.key -out etc/ssl/certs/ecdsa-sha1.pem
@@ -141,22 +141,47 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-192 -sha256 -noenc -se
 openssl pkey -in /tmp/p192.key -pubout -out etc/ssl/public/p192.pem
 openssl pkey -in /tmp/p192.key -traditional -out etc/ssl/private/p192.key
 
-# Ed448, which crypto/x509 does not decode, as a certificate and a PKIX key.
+# Ed448, which crypto/x509 does not decode, as a certificate, a PKCS#8 key and a PKIX key.
 openssl req -x509 -newkey ed448 -noenc -set_serial 12 $validity \
 	-subj "/CN=ed448.trivy.test" \
-	-keyout /tmp/ed448.key -out etc/ssl/certs/ed448.pem
-openssl pkey -in /tmp/ed448.key -pubout -out etc/ssl/public/ed448.pem
+	-keyout etc/ssl/private/ed448.key -out etc/ssl/certs/ed448.pem
+openssl pkey -in etc/ssl/private/ed448.key -pubout -out etc/ssl/public/ed448.pem
 
 # X448 cannot sign, so its certificate is issued by the Ed448 certificate.
 openssl genpkey -algorithm X448 -out etc/ssl/private/x448.key
 openssl pkey -in etc/ssl/private/x448.key -pubout -out etc/ssl/public/x448.pem
 openssl x509 -new -subj "/CN=x448.trivy.test" -force_pubkey etc/ssl/public/x448.pem \
-	-CA etc/ssl/certs/ed448.pem -CAkey /tmp/ed448.key -set_serial 13 $validity \
+	-CA etc/ssl/certs/ed448.pem -CAkey etc/ssl/private/ed448.key -set_serial 13 $validity \
 	-out etc/ssl/certs/x448.pem
 
 # A standalone X25519 key, which crypto/x509 decodes into a type Trivy does not support.
 openssl genpkey -algorithm X25519 -out etc/ssl/private/x25519.key
 openssl pkey -in etc/ssl/private/x25519.key -pubout -out etc/ssl/public/x25519.pem
+
+# An RSA-PSS key shorter than 2048 bits, with the hash restricted in the key parameters.
+openssl req -x509 -newkey rsa-pss -pkeyopt rsa_keygen_bits:1024 -pkeyopt rsa_pss_keygen_md:sha256 \
+	-sha256 -noenc -set_serial 15 $validity \
+	-subj "/CN=rsa-pss.trivy.test" \
+	-keyout etc/ssl/private/rsa-pss.key -out etc/ssl/certs/rsa-pss.pem
+
+# ML-KEM cannot sign, so its certificate is issued by the ML-DSA certificate. The key is in
+# the default seed and expanded form.
+openssl genpkey -algorithm ML-KEM-768 -out etc/ssl/private/ml-kem-768.key
+openssl pkey -in etc/ssl/private/ml-kem-768.key -pubout -out etc/ssl/public/ml-kem-768.pem
+openssl x509 -new -subj "/CN=ml-kem.trivy.test" -force_pubkey etc/ssl/public/ml-kem-768.pem \
+	-CA etc/ssl/certs/ml-dsa-65.pem -CAkey etc/ssl/private/ml-dsa-65.key -set_serial 16 $validity \
+	-out etc/ssl/certs/ml-kem-768.pem
+
+# SLH-DSA, with the parameter set in the OID.
+openssl req -x509 -newkey SLH-DSA-SHA2-128s -noenc -set_serial 17 $validity \
+	-subj "/CN=slh-dsa.trivy.test" \
+	-keyout etc/ssl/private/slh-dsa-sha2-128s.key -out etc/ssl/certs/slh-dsa-sha2-128s.pem
+
+# An ML-KEM key with only the seed, and an ML-DSA key with only the expanded private key.
+openssl genpkey -algorithm ML-KEM-512 -provparam ml-kem.output_formats=seed-only \
+	-out etc/ssl/private/ml-kem-512.key
+openssl genpkey -algorithm ML-DSA-44 -provparam ml-dsa.output_formats=priv-only \
+	-out etc/ssl/private/ml-dsa-44.key
 
 # A PKCS#12 trust store without a password, with its certificate stored without encryption.
 openssl pkcs12 -export -nokeys -in etc/ssl/certs/rsa.pem -certpbe NONE -nomac -passout pass: \
